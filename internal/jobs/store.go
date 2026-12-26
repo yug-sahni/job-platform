@@ -16,16 +16,18 @@ var ErrNotFound = errors.New("job not found")
 
 // Job is one row of the jobs table.
 type Job struct {
-	ID         int64           `json:"id"`
-	Type       string          `json:"type"`
-	Payload    json.RawMessage `json:"-"`
-	Status     string          `json:"status"`
-	Attempts   int             `json:"attempts"`
-	Result     json.RawMessage `json:"result,omitempty"`
-	Error      *string         `json:"error,omitempty"`
-	CreatedAt  time.Time       `json:"created_at"`
-	StartedAt  *time.Time      `json:"started_at,omitempty"`
-	FinishedAt *time.Time      `json:"finished_at,omitempty"`
+	ID          int64           `json:"id"`
+	Type        string          `json:"type"`
+	Payload     json.RawMessage `json:"-"`
+	Status      string          `json:"status"`
+	Attempts    int             `json:"attempts"`
+	MaxAttempts int             `json:"max_attempts"`
+	Result      json.RawMessage `json:"result,omitempty"`
+	Error       *string         `json:"error,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+	RunAt       time.Time       `json:"run_at"`
+	StartedAt   *time.Time      `json:"started_at,omitempty"`
+	FinishedAt  *time.Time      `json:"finished_at,omitempty"`
 }
 
 // Payload is the input of a CSV job.
@@ -33,7 +35,8 @@ type Payload struct {
 	File string `json:"file"`
 }
 
-const columns = `id, type, payload, status, attempts, result, error, created_at, started_at, finished_at`
+const columns = `id, type, payload, status, attempts, max_attempts, result, error,
+	created_at, run_at, started_at, finished_at`
 
 // Store runs the SQL for jobs.
 type Store struct {
@@ -71,15 +74,15 @@ func (s *Store) one(ctx context.Context, query string, args ...any) (Job, error)
 }
 
 // Claim takes the oldest queued job and marks it "running".
-// It returns ErrNotFound if the queue is empty.
+// It returns ErrNotFound if no job is ready to run.
 func (s *Store) Claim(ctx context.Context) (Job, error) {
 	return s.one(ctx, `
 		UPDATE jobs
 		SET status = 'running', attempts = attempts + 1, started_at = now()
 		WHERE id = (
 			SELECT id FROM jobs
-			WHERE status = 'queued'
-			ORDER BY id
+			WHERE status = 'queued' AND run_at <= now()
+			ORDER BY run_at, id
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED
 		)
@@ -90,12 +93,21 @@ func (s *Store) Claim(ctx context.Context) (Job, error) {
 func (s *Store) Succeed(ctx context.Context, id int64, result json.RawMessage) error {
 	_, err := s.db.Exec(ctx, `
 		UPDATE jobs
-		SET status = 'succeeded', result = $2, finished_at = now()
+		SET status = 'succeeded', result = $2, error = NULL, finished_at = now()
 		WHERE id = $1`, id, result)
 	return err
 }
 
-// Fail saves the reason why a job did not work.
+// Retry puts a job back in the queue, to run again after the delay.
+func (s *Store) Retry(ctx context.Context, id int64, reason string, delay time.Duration) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'queued', error = $2, run_at = now() + $3::interval
+		WHERE id = $1`, id, reason, delay)
+	return err
+}
+
+// Fail saves the reason why a job did not work. The job will not run again.
 func (s *Store) Fail(ctx context.Context, id int64, reason string) error {
 	_, err := s.db.Exec(ctx, `
 		UPDATE jobs

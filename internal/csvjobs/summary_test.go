@@ -2,6 +2,7 @@ package csvjobs
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -59,8 +60,9 @@ func TestSummarizeRejectsBadFiles(t *testing.T) {
 	}
 	for name, input := range tests {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Summarize(strings.NewReader(input)); err == nil {
-				t.Error("expected an error, got none")
+			_, err := Summarize(strings.NewReader(input))
+			if !errors.Is(err, ErrBadFile) {
+				t.Errorf("got error %v, want ErrBadFile", err)
 			}
 		})
 	}

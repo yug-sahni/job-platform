@@ -12,6 +12,9 @@ import (
 	"strings"
 )
 
+// ErrBadFile means the file itself is wrong, so trying again will not help.
+var ErrBadFile = errors.New("bad CSV")
+
 // Summary describes a CSV file.
 type Summary struct {
 	Rows    int      `json:"rows"`
@@ -38,10 +41,10 @@ func Summarize(file io.Reader) (Summary, error) {
 
 	header, err := reader.Read()
 	if err == io.EOF {
-		return Summary{}, errors.New("the file is empty")
+		return Summary{}, fmt.Errorf("%w: the file is empty", ErrBadFile)
 	}
 	if err != nil {
-		return Summary{}, fmt.Errorf("bad CSV: %w", err)
+		return Summary{}, readError(err)
 	}
 
 	summary := Summary{Columns: make([]Column, len(header))}
@@ -55,7 +58,7 @@ func Summarize(file io.Reader) (Summary, error) {
 			break
 		}
 		if err != nil {
-			return Summary{}, fmt.Errorf("bad CSV: %w", err)
+			return Summary{}, readError(err)
 		}
 		summary.Rows++
 		for i, value := range row {
@@ -104,4 +107,13 @@ func skipBOM(file io.Reader) io.Reader {
 		r.Discard(3)
 	}
 	return r
+}
+
+// readError tells a badly written CSV apart from a problem while reading it.
+func readError(err error) error {
+	var parseError *csv.ParseError
+	if errors.As(err, &parseError) {
+		return fmt.Errorf("%w: %w", ErrBadFile, err)
+	}
+	return fmt.Errorf("read file: %w", err)
 }
