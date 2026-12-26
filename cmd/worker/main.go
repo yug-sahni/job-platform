@@ -35,6 +35,7 @@ func main() {
 	if lease, err := time.ParseDuration(os.Getenv("LEASE")); err == nil {
 		w.Lease = lease
 	}
+	w.DeleteFiles = os.Getenv("KEEP_FILES") == ""
 
 	// Prometheus collects this worker's metrics from port 9090.
 	if addr := os.Getenv("METRICS_ADDR"); addr != "" {

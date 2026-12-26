@@ -44,7 +44,7 @@ func TestKilledWorkersLoseNoJobs(t *testing.T) {
 	start := func() *exec.Cmd {
 		cmd := exec.Command(program)
 		cmd.Env = append(os.Environ(),
-			"DATABASE_URL="+db.Config().ConnString(), "DATA_DIR="+dir, "LEASE=1s")
+			"DATABASE_URL="+db.Config().ConnString(), "DATA_DIR="+dir, "LEASE=1s", "KEEP_FILES=1")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}

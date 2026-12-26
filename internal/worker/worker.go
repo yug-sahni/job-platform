@@ -37,13 +37,14 @@ type Input struct {
 type Handler func(ctx context.Context, in Input) (any, error)
 
 type Worker struct {
-	Jobs       *jobs.Store
-	DataDir    string
-	Logger     *slog.Logger
-	Handlers   map[string]Handler
-	JobTimeout time.Duration // the longest one try may take
-	RetryDelay time.Duration // the wait before the second try
-	Lease      time.Duration // how long a job stays ours without a heartbeat
+	Jobs        *jobs.Store
+	DataDir     string
+	Logger      *slog.Logger
+	Handlers    map[string]Handler
+	JobTimeout  time.Duration // the longest one try may take
+	RetryDelay  time.Duration // the wait before the second try
+	Lease       time.Duration // how long a job stays ours without a heartbeat
+	DeleteFiles bool          // delete the uploaded file once its job is finished
 }
 
 // New makes a worker with the normal settings.
@@ -127,6 +128,9 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	}
 	if errors.Is(err, jobs.ErrLeaseLost) {
 		metrics.JobTries.WithLabelValues(job.Type, "lease_lost").Inc()
+		if w.DeleteFiles && outcome != "retried" {
+			w.deleteFile(job, logger)
+		}
 		logger.Warn("another worker has this job now, so this result is dropped")
 		return true, nil
 	}
@@ -134,6 +138,9 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("save job %d: %w", job.ID, err)
 	}
 	metrics.JobTries.WithLabelValues(job.Type, outcome).Inc()
+	if w.DeleteFiles && outcome != "retried" {
+		w.deleteFile(job, logger)
+	}
 	if jobErr == nil {
 		logger.Info("job succeeded")
 	}
@@ -218,6 +225,17 @@ func (w *Worker) do(ctx context.Context, job jobs.Job) (result json.RawMessage, 
 		return nil, err
 	}
 	return json.Marshal(output)
+}
+
+// deleteFile removes the uploaded file of a finished job, because nobody needs it any more.
+func (w *Worker) deleteFile(job jobs.Job, logger *slog.Logger) {
+	var payload jobs.Payload
+	if err := json.Unmarshal(job.Payload, &payload); err != nil || payload.File == "" {
+		return
+	}
+	if err := os.Remove(filepath.Join(w.DataDir, payload.File)); err != nil {
+		logger.Warn("could not delete the uploaded file", "error", err)
+	}
 }
 
 // cleanFile writes to a temporary file first and renames it at the end.

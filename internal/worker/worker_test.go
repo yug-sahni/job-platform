@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -73,5 +74,31 @@ func TestEmptyQueue(t *testing.T) {
 	worked, err := w.RunOne(context.Background())
 	if err != nil || worked {
 		t.Errorf("got worked=%v err=%v, want false and no error", worked, err)
+	}
+}
+
+func TestFileIsDeletedOnlyWhenJobIsFinished(t *testing.T) {
+	w := newTestWorker(t, "city\nDelhi\n")
+	w.DeleteFiles = true
+	w.RetryDelay = 0
+	path := filepath.Join(w.DataDir, "input.csv")
+	goodHandler := w.Handlers["csv_summary"]
+	w.Handlers["csv_summary"] = func(ctx context.Context, in Input) (any, error) {
+		return nil, errors.New("disk is busy")
+	}
+	id := addJob(t, w, "csv_summary")
+
+	// The job will be retried, so it still needs its file.
+	runOnce(t, w, id)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the file is gone before the retry: %v", err)
+	}
+
+	w.Handlers["csv_summary"] = goodHandler
+	if job := runOnce(t, w, id); job.Status != "succeeded" {
+		t.Fatalf("got status %q, want succeeded", job.Status)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file should be deleted, got %v", err)
 	}
 }
