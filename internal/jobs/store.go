@@ -17,6 +17,9 @@ var ErrNotFound = errors.New("job not found")
 // ErrLeaseLost means the worker no longer owns the job, so it must not save anything.
 var ErrLeaseLost = errors.New("lease lost")
 
+// ErrKeyReused means the same idempotency key was sent with a different request.
+var ErrKeyReused = errors.New("idempotency key was already used for a different request")
+
 // Job is one row of the jobs table.
 type Job struct {
 	ID          int64           `json:"id"`
@@ -56,6 +59,31 @@ func (s *Store) Create(ctx context.Context, jobType string, payload Payload) (Jo
 		INSERT INTO jobs (type, payload)
 		VALUES ($1, $2)
 		RETURNING `+columns, jobType, payload)
+}
+
+// CreateOnce saves a new job, unless there is already a job with this key.
+// In that case it returns the old job, and created is false.
+func (s *Store) CreateOnce(ctx context.Context, jobType string, payload Payload, key, requestHash string) (job Job, created bool, err error) {
+	job, err = s.one(ctx, `
+		INSERT INTO jobs (type, payload, idempotency_key, request_hash)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (idempotency_key) DO NOTHING
+		RETURNING `+columns, jobType, payload, key, requestHash)
+	if err == nil {
+		return job, true, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Job{}, false, err
+	}
+
+	// Nothing was inserted, so the key exists. It must belong to the same request.
+	job, err = s.one(ctx, `
+		SELECT `+columns+` FROM jobs
+		WHERE idempotency_key = $1 AND request_hash = $2`, key, requestHash)
+	if errors.Is(err, ErrNotFound) {
+		return Job{}, false, ErrKeyReused
+	}
+	return job, false, err
 }
 
 // Get finds one job by its ID.
