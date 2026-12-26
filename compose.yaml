@@ -68,6 +68,16 @@ services:
       - ./deploy/grafana/datasources:/etc/grafana/provisioning/datasources:ro
       - ./deploy/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
 
+  # Only runs when you ask for it: docker compose run --rm loadtest
+  loadtest:
+    image: grafana/k6:2.4.0
+    profiles: ["loadtest"]
+    command: ["run", "/scripts/jobs.js"]
+    environment:
+      API_URL: http://api:8080
+    volumes:
+      - ./loadtest:/scripts:ro
+
 volumes:
   db-data:
   job-files:
