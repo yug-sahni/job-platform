@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -29,6 +30,9 @@ func main() {
 	defer db.Close()
 
 	w := worker.New(jobs.NewStore(db), os.Getenv("DATA_DIR"), logger)
+	if lease, err := time.ParseDuration(os.Getenv("LEASE")); err == nil {
+		w.Lease = lease
+	}
 
 	logger.Info("worker starting")
 	w.Run(ctx)

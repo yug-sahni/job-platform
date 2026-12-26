@@ -14,6 +14,9 @@ import (
 // ErrNotFound means there is no such job.
 var ErrNotFound = errors.New("job not found")
 
+// ErrLeaseLost means the worker no longer owns the job, so it must not save anything.
+var ErrLeaseLost = errors.New("lease lost")
+
 // Job is one row of the jobs table.
 type Job struct {
 	ID          int64           `json:"id"`
@@ -74,11 +77,13 @@ func (s *Store) one(ctx context.Context, query string, args ...any) (Job, error)
 }
 
 // Claim takes the oldest queued job and marks it "running".
+// The job belongs to the caller until the lease runs out.
 // It returns ErrNotFound if no job is ready to run.
-func (s *Store) Claim(ctx context.Context) (Job, error) {
+func (s *Store) Claim(ctx context.Context, lease time.Duration) (Job, error) {
 	return s.one(ctx, `
 		UPDATE jobs
-		SET status = 'running', attempts = attempts + 1, started_at = now()
+		SET status = 'running', attempts = attempts + 1, started_at = now(),
+		    lease_until = now() + $1::interval
 		WHERE id = (
 			SELECT id FROM jobs
 			WHERE status = 'queued' AND run_at <= now()
@@ -86,32 +91,65 @@ func (s *Store) Claim(ctx context.Context) (Job, error) {
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING `+columns)
+		RETURNING `+columns, lease)
+}
+
+// Heartbeat makes the lease longer, to show that the worker is still alive.
+func (s *Store) Heartbeat(ctx context.Context, job Job, lease time.Duration) error {
+	return s.update(ctx, job, `lease_until = now() + $3::interval`, lease)
 }
 
 // Succeed saves the result of a finished job.
-func (s *Store) Succeed(ctx context.Context, id int64, result json.RawMessage) error {
-	_, err := s.db.Exec(ctx, `
-		UPDATE jobs
-		SET status = 'succeeded', result = $2, error = NULL, finished_at = now()
-		WHERE id = $1`, id, result)
-	return err
+func (s *Store) Succeed(ctx context.Context, job Job, result json.RawMessage) error {
+	return s.update(ctx, job, `
+		status = 'succeeded', result = $3, error = NULL,
+		finished_at = now(), lease_until = NULL`, result)
 }
 
 // Retry puts a job back in the queue, to run again after the delay.
-func (s *Store) Retry(ctx context.Context, id int64, reason string, delay time.Duration) error {
-	_, err := s.db.Exec(ctx, `
-		UPDATE jobs
-		SET status = 'queued', error = $2, run_at = now() + $3::interval
-		WHERE id = $1`, id, reason, delay)
-	return err
+func (s *Store) Retry(ctx context.Context, job Job, reason string, delay time.Duration) error {
+	return s.update(ctx, job, `
+		status = 'queued', error = $3, run_at = now() + $4::interval,
+		lease_until = NULL`, reason, delay)
 }
 
 // Fail saves the reason why a job did not work. The job will not run again.
-func (s *Store) Fail(ctx context.Context, id int64, reason string) error {
-	_, err := s.db.Exec(ctx, `
+func (s *Store) Fail(ctx context.Context, job Job, reason string) error {
+	return s.update(ctx, job, `
+		status = 'failed', error = $3,
+		finished_at = now(), lease_until = NULL`, reason)
+}
+
+// update changes a job, but only if the caller still owns it.
+// Every claim raises attempts by one, so an old owner has an old number.
+func (s *Store) update(ctx context.Context, job Job, set string, args ...any) error {
+	args = append([]any{job.ID, job.Attempts}, args...)
+	tag, err := s.db.Exec(ctx, `
+		UPDATE jobs SET `+set+`
+		WHERE id = $1 AND attempts = $2 AND status = 'running'`, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// Recover finds running jobs whose lease ran out, because their worker died.
+// They go back to the queue, or fail if they have no attempts left.
+func (s *Store) Recover(ctx context.Context) (int64, error) {
+	tag, err := s.db.Exec(ctx, `
 		UPDATE jobs
-		SET status = 'failed', error = $2, finished_at = now()
-		WHERE id = $1`, id, reason)
-	return err
+		SET status      = CASE WHEN attempts < max_attempts THEN 'queued' ELSE 'failed' END,
+		    finished_at = CASE WHEN attempts < max_attempts THEN NULL ELSE now() END,
+		    error       = 'the worker stopped responding',
+		    run_at      = now(),
+		    lease_until = NULL
+		WHERE id IN (
+			SELECT id FROM jobs
+			WHERE status = 'running' AND lease_until < now()
+			FOR UPDATE SKIP LOCKED
+		)`)
+	return tag.RowsAffected(), err
 }

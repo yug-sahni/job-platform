@@ -56,7 +56,7 @@ func TestTemporaryProblemsAreRetried(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newTestWorker(t, "city\nDelhi\n")
 			w.JobTimeout = 50 * time.Millisecond
-			w.RetryDelay = time.Hour
+			w.RetryDelay = 500 * time.Millisecond
 			goodHandler := w.Handlers["csv_summary"]
 			w.Handlers["csv_summary"] = test.handler
 			id := addJob(t, w, "csv_summary")
@@ -77,9 +77,7 @@ func TestTemporaryProblemsAreRetried(t *testing.T) {
 			}
 
 			// When the delay is over and the problem is gone, it succeeds.
-			if err := w.Jobs.Retry(context.Background(), id, "", 0); err != nil {
-				t.Fatal(err)
-			}
+			time.Sleep(800 * time.Millisecond)
 			w.JobTimeout = time.Minute
 			w.Handlers["csv_summary"] = goodHandler
 			job = runOnce(t, w, id)
