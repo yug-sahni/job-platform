@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,7 +39,14 @@ type Job struct {
 
 // Payload is the input of a CSV job.
 type Payload struct {
-	File string `json:"file"`
+	File    string `json:"file"`
+	GroupBy string `json:"group_by,omitempty"` // only for reports
+	SumOf   string `json:"sum_of,omitempty"`   // only for reports
+}
+
+// ResultFile is the name of the file that a job makes, if it makes one.
+func ResultFile(jobID int64) string {
+	return fmt.Sprintf("result-%d.csv", jobID)
 }
 
 const columns = `id, type, payload, status, attempts, max_attempts, result, error,

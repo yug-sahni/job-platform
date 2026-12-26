@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"io"
 	"testing"
 	"time"
 
@@ -68,7 +67,7 @@ func TestJobThatKeepsKillingWorkersFails(t *testing.T) {
 func TestHeartbeatKeepsSlowJob(t *testing.T) {
 	w := newTestWorker(t, "city\nDelhi\n")
 	w.Lease = 300 * time.Millisecond
-	w.Handlers["csv_summary"] = func(ctx context.Context, file io.Reader) (any, error) {
+	w.Handlers["csv_summary"] = func(ctx context.Context, in Input) (any, error) {
 		time.Sleep(time.Second) // much longer than the lease
 		count, err := w.Jobs.Recover(ctx)
 		if count != 0 {

@@ -26,8 +26,15 @@ const (
 // errBadJob means the job itself is wrong, so trying again will not help.
 var errBadJob = errors.New("bad job")
 
-// Handler does the work of one job type.
-type Handler func(ctx context.Context, file io.Reader) (any, error)
+// Input is what a handler gets to work with.
+type Input struct {
+	File       io.Reader
+	Payload    jobs.Payload
+	ResultPath string // where to save a file, if the job makes one
+}
+
+// Handler does the work of one job type. It must be safe to run twice.
+type Handler func(ctx context.Context, in Input) (any, error)
 
 type Worker struct {
 	Jobs       *jobs.Store
@@ -46,9 +53,13 @@ func New(store *jobs.Store, dataDir string, logger *slog.Logger) *Worker {
 		DataDir: dataDir,
 		Logger:  logger,
 		Handlers: map[string]Handler{
-			"csv_summary": func(ctx context.Context, file io.Reader) (any, error) {
-				return csvjobs.Summarize(file)
+			"csv_summary": func(ctx context.Context, in Input) (any, error) {
+				return csvjobs.Summarize(in.File)
 			},
+			"csv_report": func(ctx context.Context, in Input) (any, error) {
+				return csvjobs.Report(in.File, in.Payload.GroupBy, in.Payload.SumOf)
+			},
+			"csv_clean": cleanFile,
 		},
 		JobTimeout: 30 * time.Second,
 		RetryDelay: 2 * time.Second,
@@ -198,11 +209,34 @@ func (w *Worker) do(ctx context.Context, job jobs.Job) (result json.RawMessage, 
 	}
 	defer file.Close()
 
-	output, err := handler(ctx, timedReader{ctx, file})
+	output, err := handler(ctx, Input{
+		File:       timedReader{ctx, file},
+		Payload:    payload,
+		ResultPath: filepath.Join(w.DataDir, jobs.ResultFile(job.ID)),
+	})
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(output)
+}
+
+// cleanFile writes to a temporary file first and renames it at the end.
+// So nobody ever sees a half-written result, even if this worker dies.
+func cleanFile(ctx context.Context, in Input) (any, error) {
+	temp, err := os.CreateTemp(filepath.Dir(in.ResultPath), "temp-*.csv")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(temp.Name()) // does nothing after the rename
+
+	result, err := csvjobs.Clean(in.File, temp)
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, os.Rename(temp.Name(), in.ResultPath)
 }
 
 func isPermanent(err error) bool {

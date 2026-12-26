@@ -35,18 +35,18 @@ func TestTemporaryProblemsAreRetried(t *testing.T) {
 		wantError string
 	}{
 		"failure": {
-			func(ctx context.Context, file io.Reader) (any, error) {
+			func(ctx context.Context, in Input) (any, error) {
 				return nil, errors.New("disk is busy")
 			}, "disk is busy",
 		},
 		"timeout": {
-			func(ctx context.Context, file io.Reader) (any, error) {
+			func(ctx context.Context, in Input) (any, error) {
 				<-ctx.Done() // wait until the time is up
-				return io.ReadAll(file)
+				return io.ReadAll(in.File)
 			}, "deadline exceeded",
 		},
 		"panic": {
-			func(ctx context.Context, file io.Reader) (any, error) {
+			func(ctx context.Context, in Input) (any, error) {
 				var list []int
 				return list[5], nil // there is no item 5, so this panics
 			}, "panic: ",
@@ -91,7 +91,7 @@ func TestTemporaryProblemsAreRetried(t *testing.T) {
 func TestJobFailsAfterLastAttempt(t *testing.T) {
 	w := newTestWorker(t, "city\nDelhi\n")
 	w.RetryDelay = 0
-	w.Handlers["csv_summary"] = func(ctx context.Context, file io.Reader) (any, error) {
+	w.Handlers["csv_summary"] = func(ctx context.Context, in Input) (any, error) {
 		return nil, errors.New("disk is busy")
 	}
 	id := addJob(t, w, "csv_summary")

@@ -39,12 +39,9 @@ type Numbers struct {
 func Summarize(file io.Reader) (Summary, error) {
 	reader := csv.NewReader(skipBOM(file))
 
-	header, err := reader.Read()
-	if err == io.EOF {
-		return Summary{}, fmt.Errorf("%w: the file is empty", ErrBadFile)
-	}
+	header, err := readHeader(reader)
 	if err != nil {
-		return Summary{}, readError(err)
+		return Summary{}, err
 	}
 
 	summary := Summary{Columns: make([]Column, len(header))}
@@ -107,6 +104,21 @@ func skipBOM(file io.Reader) io.Reader {
 		r.Discard(3)
 	}
 	return r
+}
+
+// readHeader reads the first line, which holds the column names.
+func readHeader(reader *csv.Reader) ([]string, error) {
+	header, err := reader.Read()
+	if err == io.EOF {
+		return nil, fmt.Errorf("%w: the file is empty", ErrBadFile)
+	}
+	if err != nil {
+		return nil, readError(err)
+	}
+	for i := range header {
+		header[i] = strings.TrimSpace(header[i])
+	}
+	return header, nil
 }
 
 // readError tells a badly written CSV apart from a problem while reading it.

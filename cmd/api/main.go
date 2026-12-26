@@ -54,6 +54,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("POST /jobs", s.handleCreateJob)
 	mux.HandleFunc("GET /jobs/{id}", s.handleGetJob)
+	mux.HandleFunc("GET /jobs/{id}/file", s.handleGetFile)
 	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -33,8 +34,18 @@ func (s *server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	jobType := r.FormValue("type")
-	if jobType != "csv_summary" {
-		s.sendError(w, http.StatusBadRequest, "unknown job type")
+	payload := jobs.Payload{File: rand.Text() + ".csv"}
+	switch jobType {
+	case "csv_summary", "csv_clean":
+	case "csv_report":
+		payload.GroupBy = r.FormValue("group_by")
+		payload.SumOf = r.FormValue("sum_of")
+		if payload.GroupBy == "" || payload.SumOf == "" {
+			s.sendError(w, http.StatusBadRequest, "a csv_report needs the fields 'group_by' and 'sum_of'")
+			return
+		}
+	default:
+		s.sendError(w, http.StatusBadRequest, "the type must be csv_summary, csv_report or csv_clean")
 		return
 	}
 
@@ -44,8 +55,7 @@ func (s *server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name := rand.Text() + ".csv"
-	path := filepath.Join(s.dataDir, name)
+	path := filepath.Join(s.dataDir, payload.File)
 	fileHash, err := saveFile(path, file)
 	if err != nil {
 		s.logger.Error("could not save file", "error", err)
@@ -53,13 +63,13 @@ func (s *server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	payload := jobs.Payload{File: name}
 	created := true
 	var job jobs.Job
 	if key == "" {
 		job, err = s.jobs.Create(r.Context(), jobType, payload)
 	} else {
-		job, created, err = s.jobs.CreateOnce(r.Context(), jobType, payload, key, jobType+":"+fileHash)
+		job, created, err = s.jobs.CreateOnce(r.Context(), jobType, payload, key,
+			fmt.Sprintf("%s:%s:%q:%q", jobType, fileHash, payload.GroupBy, payload.SumOf))
 	}
 	if err != nil || !created {
 		os.Remove(path) // no new job needs this file
@@ -86,23 +96,46 @@ func (s *server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 
 // handleGetJob returns one job, so the client can check its progress.
 func (s *server) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	if job, ok := s.findJob(w, r); ok {
+		s.sendJSON(w, http.StatusOK, job)
+	}
+}
+
+// handleGetFile sends the cleaned CSV file of a finished csv_clean job.
+func (s *server) handleGetFile(w http.ResponseWriter, r *http.Request) {
+	job, ok := s.findJob(w, r)
+	if !ok {
+		return
+	}
+	if job.Type != "csv_clean" || job.Status != "succeeded" {
+		s.sendError(w, http.StatusNotFound, "this job has no file")
+		return
+	}
+	name := jobs.ResultFile(job.ID)
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("Content-Disposition", "attachment; filename="+name)
+	http.ServeFile(w, r, filepath.Join(s.dataDir, name))
+}
+
+// findJob reads the job in the URL. If it can't, it sends the error itself.
+func (s *server) findJob(w http.ResponseWriter, r *http.Request) (jobs.Job, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		s.sendError(w, http.StatusBadRequest, "the job ID must be a number")
-		return
+		return jobs.Job{}, false
 	}
 
 	job, err := s.jobs.Get(r.Context(), id)
 	if errors.Is(err, jobs.ErrNotFound) {
 		s.sendError(w, http.StatusNotFound, "job not found")
-		return
+		return jobs.Job{}, false
 	}
 	if err != nil {
 		s.logger.Error("could not read job", "job_id", id, "error", err)
 		s.sendError(w, http.StatusInternalServerError, "could not read the job")
-		return
+		return jobs.Job{}, false
 	}
-	s.sendJSON(w, http.StatusOK, job)
+	return job, true
 }
 
 // saveFile writes the file to disk and returns its SHA-256 hash, a fingerprint of its content.
