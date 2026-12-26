@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/yug-sahni/job-platform/internal/jobs"
 )
 
 type server struct {
-	db     *pgxpool.Pool
-	logger *slog.Logger
+	db      *pgxpool.Pool
+	jobs    *jobs.Store
+	dataDir string
+	logger  *slog.Logger
 }
 
 func main() {
@@ -25,7 +29,12 @@ func main() {
 	}
 	defer db.Close()
 
-	s := &server{db: db, logger: logger}
+	s := &server{
+		db:      db,
+		jobs:    jobs.NewStore(db),
+		dataDir: os.Getenv("DATA_DIR"),
+		logger:  logger,
+	}
 
 	logger.Info("api starting", "addr", ":8080")
 
@@ -39,6 +48,8 @@ func main() {
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.handleHealth)
+	mux.HandleFunc("POST /jobs", s.handleCreateJob)
+	mux.HandleFunc("GET /jobs/{id}", s.handleGetJob)
 	return mux
 }
 

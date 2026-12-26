@@ -3,7 +3,9 @@ x-app: &app
   image: job-platform
   environment:
     DATABASE_URL: postgres://jobs:jobs@db:5432/jobs?sslmode=disable
-
+    DATA_DIR: /data
+  volumes:
+    - job-files:/data
 services:
   db:
     image: postgres:18-alpine
@@ -39,3 +41,4 @@ services:
 
 volumes:
   db-data:
+  job-files:
