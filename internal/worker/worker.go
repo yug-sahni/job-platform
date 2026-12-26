@@ -128,9 +128,6 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	}
 	if errors.Is(err, jobs.ErrLeaseLost) {
 		metrics.JobTries.WithLabelValues(job.Type, "lease_lost").Inc()
-		if w.DeleteFiles && outcome != "retried" {
-			w.deleteFile(job, logger)
-		}
 		logger.Warn("another worker has this job now, so this result is dropped")
 		return true, nil
 	}

@@ -81,3 +81,41 @@ func TestHeartbeatKeepsSlowJob(t *testing.T) {
 		t.Errorf("got %s after %d attempts, want succeeded after 1", job.Status, job.Attempts)
 	}
 }
+
+func TestSlowWorkerLeavesTheFileForTheNextOne(t *testing.T) {
+	w := newTestWorker(t, "city\nDelhi\n")
+	w.DeleteFiles = true
+	w.Lease = time.Microsecond // the lease runs out at once
+	goodHandler := w.Handlers["csv_summary"]
+	w.Handlers["csv_summary"] = func(ctx context.Context, in Input) (any, error) {
+		// While this worker is still busy, the job goes back to the queue.
+		for {
+			count, err := w.Jobs.Recover(context.Background())
+			if count > 0 || err != nil {
+				return "done", err
+			}
+		}
+	}
+	id := addJob(t, w, "csv_summary")
+	if job := runOnce(t, w, id); job.Status != "queued" {
+		t.Fatalf("got status %q, want queued", job.Status)
+	}
+
+	// The next worker still needs the file.
+	w.Lease = time.Minute
+	w.Handlers["csv_summary"] = goodHandler
+	for worked := false; !worked; time.Sleep(10 * time.Millisecond) {
+		// Right after a job is lost, its row can still be locked for a moment, so try again.
+		var err error
+		if worked, err = w.RunOne(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := w.Jobs.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "succeeded" {
+		t.Errorf("got status %q, want succeeded", job.Status)
+	}
+}
