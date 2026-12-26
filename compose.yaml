@@ -43,6 +43,8 @@ services:
   worker:
     <<: *app
     command: ["worker"]
+    deploy:
+      replicas: 3
     depends_on:
       migrate:
         condition: service_completed_successfully

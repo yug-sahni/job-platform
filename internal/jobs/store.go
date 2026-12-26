@@ -20,6 +20,7 @@ type Job struct {
 	Type       string          `json:"type"`
 	Payload    json.RawMessage `json:"-"`
 	Status     string          `json:"status"`
+	Attempts   int             `json:"attempts"`
 	Result     json.RawMessage `json:"result,omitempty"`
 	Error      *string         `json:"error,omitempty"`
 	CreatedAt  time.Time       `json:"created_at"`
@@ -32,7 +33,7 @@ type Payload struct {
 	File string `json:"file"`
 }
 
-const columns = `id, type, payload, status, result, error, created_at, started_at, finished_at`
+const columns = `id, type, payload, status, attempts, result, error, created_at, started_at, finished_at`
 
 // Store runs the SQL for jobs.
 type Store struct {
@@ -74,12 +75,13 @@ func (s *Store) one(ctx context.Context, query string, args ...any) (Job, error)
 func (s *Store) Claim(ctx context.Context) (Job, error) {
 	return s.one(ctx, `
 		UPDATE jobs
-		SET status = 'running', started_at = now()
+		SET status = 'running', attempts = attempts + 1, started_at = now()
 		WHERE id = (
 			SELECT id FROM jobs
 			WHERE status = 'queued'
 			ORDER BY id
 			LIMIT 1
+			FOR UPDATE SKIP LOCKED
 		)
 		RETURNING `+columns)
 }

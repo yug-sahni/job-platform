@@ -14,7 +14,8 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	name, _ := os.Hostname()
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("worker", name)
 
 	// ctx is cancelled when Docker (or Ctrl+C) asks the program to stop.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

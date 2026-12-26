@@ -32,6 +32,11 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://jobs:jobs@localhost:15432/jobs?sslmode=disable
 
+      - name: Run the 1,000-job test 20 times
+        run: go test -count=20 -run TestManyWorkers ./internal/worker
+        env:
+          TEST_DATABASE_URL: postgres://jobs:jobs@localhost:15432/jobs?sslmode=disable
+
       - name: Show logs if something failed
         if: failure()
         run: docker compose logs
