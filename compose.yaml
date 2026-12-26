@@ -6,6 +6,7 @@ x-app: &app
     DATA_DIR: /data
   volumes:
     - job-files:/data
+
 services:
   db:
     image: postgres:18-alpine
@@ -14,7 +15,7 @@ services:
       POSTGRES_PASSWORD: jobs
       POSTGRES_DB: jobs
     ports:
-            - "127.0.0.1:15432:5432"
+      - "127.0.0.1:15432:5432"
     volumes:
       - db-data:/var/lib/postgresql
     healthcheck:
@@ -35,6 +36,13 @@ services:
     command: ["api"]
     ports:
       - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: ["worker"]
     depends_on:
       migrate:
         condition: service_completed_successfully

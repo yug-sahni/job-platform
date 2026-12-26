@@ -68,3 +68,36 @@ func (s *Store) one(ctx context.Context, query string, args ...any) (Job, error)
 	}
 	return job, err
 }
+
+// Claim takes the oldest queued job and marks it "running".
+// It returns ErrNotFound if the queue is empty.
+func (s *Store) Claim(ctx context.Context) (Job, error) {
+	return s.one(ctx, `
+		UPDATE jobs
+		SET status = 'running', started_at = now()
+		WHERE id = (
+			SELECT id FROM jobs
+			WHERE status = 'queued'
+			ORDER BY id
+			LIMIT 1
+		)
+		RETURNING `+columns)
+}
+
+// Succeed saves the result of a finished job.
+func (s *Store) Succeed(ctx context.Context, id int64, result json.RawMessage) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'succeeded', result = $2, finished_at = now()
+		WHERE id = $1`, id, result)
+	return err
+}
+
+// Fail saves the reason why a job did not work.
+func (s *Store) Fail(ctx context.Context, id int64, reason string) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'failed', error = $2, finished_at = now()
+		WHERE id = $1`, id, reason)
+	return err
+}
