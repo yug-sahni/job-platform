@@ -8,8 +8,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/yug-sahni/job-platform/internal/jobs"
+	"github.com/yug-sahni/job-platform/internal/metrics"
 )
 
 type server struct {
@@ -28,6 +31,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
+	prometheus.MustRegister(metrics.Queue{DB: db})
 
 	s := &server{
 		db:      db,
@@ -50,6 +54,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("POST /jobs", s.handleCreateJob)
 	mux.HandleFunc("GET /jobs/{id}", s.handleGetJob)
+	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux
 }
 

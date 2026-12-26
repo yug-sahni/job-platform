@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/yug-sahni/job-platform/internal/jobs"
 	"github.com/yug-sahni/job-platform/internal/worker"
@@ -32,6 +34,14 @@ func main() {
 	w := worker.New(jobs.NewStore(db), os.Getenv("DATA_DIR"), logger)
 	if lease, err := time.ParseDuration(os.Getenv("LEASE")); err == nil {
 		w.Lease = lease
+	}
+
+	// Prometheus collects this worker's metrics from port 9090.
+	if addr := os.Getenv("METRICS_ADDR"); addr != "" {
+		go func() {
+			err := http.ListenAndServe(addr, promhttp.Handler())
+			logger.Error("metrics stopped", "error", err)
+		}()
 	}
 
 	logger.Info("worker starting")

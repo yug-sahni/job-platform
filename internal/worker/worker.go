@@ -15,6 +15,7 @@ import (
 
 	"github.com/yug-sahni/job-platform/internal/csvjobs"
 	"github.com/yug-sahni/job-platform/internal/jobs"
+	"github.com/yug-sahni/job-platform/internal/metrics"
 )
 
 const (
@@ -92,28 +93,36 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	defer stopJob()
 	go w.heartbeat(jobCtx, stopJob, job, logger)
 
+	started := time.Now()
 	result, jobErr := w.do(jobCtx, job)
+	metrics.JobSeconds.WithLabelValues(job.Type).Observe(time.Since(started).Seconds())
 
+	var outcome string
 	switch {
 	case jobErr == nil:
+		outcome = "succeeded"
 		err = w.Jobs.Succeed(ctx, job, result)
 
 	case isPermanent(jobErr) || job.Attempts >= job.MaxAttempts:
+		outcome = "failed"
 		logger.Error("job failed", "error", jobErr)
 		err = w.Jobs.Fail(ctx, job, jobErr.Error())
 
 	default:
+		outcome = "retried"
 		delay := retryDelay(w.RetryDelay, job.Attempts)
 		logger.Warn("job will be retried", "error", jobErr, "delay", delay.String())
 		err = w.Jobs.Retry(ctx, job, jobErr.Error(), delay)
 	}
 	if errors.Is(err, jobs.ErrLeaseLost) {
+		metrics.JobTries.WithLabelValues(job.Type, "lease_lost").Inc()
 		logger.Warn("another worker has this job now, so this result is dropped")
 		return true, nil
 	}
 	if err != nil {
 		return true, fmt.Errorf("save job %d: %w", job.ID, err)
 	}
+	metrics.JobTries.WithLabelValues(job.Type, outcome).Inc()
 	if jobErr == nil {
 		logger.Info("job succeeded")
 	}
@@ -157,6 +166,7 @@ func (w *Worker) recoverJobs(ctx context.Context) {
 				w.Logger.Error("could not recover jobs", "error", err)
 			}
 			if count > 0 {
+				metrics.JobsRecovered.Add(float64(count))
 				w.Logger.Warn("recovered jobs of a dead worker", "count", count)
 			}
 		}

@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"github.com/yug-sahni/job-platform/internal/jobs"
+	"github.com/yug-sahni/job-platform/internal/metrics"
 )
 
 const (
@@ -78,6 +79,7 @@ func (s *server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	metrics.JobsCreated.WithLabelValues(job.Type).Inc()
 	s.logger.Info("job created", "job_id", job.ID, "type", job.Type)
 	s.sendJSON(w, http.StatusAccepted, job)
 }
