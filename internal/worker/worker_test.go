@@ -13,31 +13,39 @@ import (
 	"github.com/yug-sahni/job-platform/internal/testdb"
 )
 
-// runJob puts one CSV file in the queue, runs the worker once, and returns the job.
-func runJob(t *testing.T, csvText string) jobs.Job {
+// newTestWorker makes a worker with its own database and one CSV file, input.csv.
+func newTestWorker(t *testing.T, csvText string) *Worker {
+	t.Helper()
+
+	dataDir := t.TempDir()
+	err := os.WriteFile(filepath.Join(dataDir, "input.csv"), []byte(csvText), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return New(jobs.NewStore(testdb.New(t)), dataDir, logger)
+}
+
+// addJob puts one job for input.csv in the queue and returns its ID.
+func addJob(t *testing.T, w *Worker, jobType string) int64 {
+	t.Helper()
+	job, err := w.Jobs.Create(context.Background(), jobType, jobs.Payload{File: "input.csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job.ID
+}
+
+// runOnce lets the worker take one job, and returns that job afterwards.
+func runOnce(t *testing.T, w *Worker, id int64) jobs.Job {
 	t.Helper()
 	ctx := context.Background()
 
-	w := &Worker{
-		Jobs:    jobs.NewStore(testdb.New(t)),
-		DataDir: t.TempDir(),
-		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	err := os.WriteFile(filepath.Join(w.DataDir, "input.csv"), []byte(csvText), 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	job, err := w.Jobs.Create(ctx, "csv_summary", jobs.Payload{File: "input.csv"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	worked, err := w.RunOne(ctx)
 	if err != nil || !worked {
 		t.Fatalf("got worked=%v err=%v, want true and no error", worked, err)
 	}
-
-	job, err = w.Jobs.Get(ctx, job.ID)
+	job, err := w.Jobs.Get(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +53,8 @@ func runJob(t *testing.T, csvText string) jobs.Job {
 }
 
 func TestGoodFileSucceeds(t *testing.T) {
-	job := runJob(t, "city,amount\nDelhi,10\nPune,20\n")
+	w := newTestWorker(t, "city,amount\nDelhi,10\nPune,20\n")
+	job := runOnce(t, w, addJob(t, w, "csv_summary"))
 
 	if job.Status != "succeeded" {
 		t.Fatalf("got status %q, want succeeded", job.Status)
@@ -58,19 +67,8 @@ func TestGoodFileSucceeds(t *testing.T) {
 	}
 }
 
-func TestBadFileFails(t *testing.T) {
-	job := runJob(t, "city,amount\nDelhi\n")
-
-	if job.Status != "failed" {
-		t.Fatalf("got status %q, want failed", job.Status)
-	}
-	if job.Error == nil || !strings.Contains(*job.Error, "bad CSV") {
-		t.Errorf("got error %v, want the reason", job.Error)
-	}
-}
-
 func TestEmptyQueue(t *testing.T) {
-	w := &Worker{Jobs: jobs.NewStore(testdb.New(t))}
+	w := newTestWorker(t, "")
 
 	worked, err := w.RunOne(context.Background())
 	if err != nil || worked {

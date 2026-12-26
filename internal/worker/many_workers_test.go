@@ -21,6 +21,7 @@ func TestManyWorkersNeverShareAJob(t *testing.T) {
 	db := testdb.New(t)
 	store := jobs.NewStore(db)
 	dataDir := t.TempDir()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	err := os.WriteFile(filepath.Join(dataDir, "input.csv"), []byte("amount\n1\n2\n"), 0o600)
 	if err != nil {
@@ -36,11 +37,7 @@ func TestManyWorkersNeverShareAJob(t *testing.T) {
 	var wg sync.WaitGroup
 	for range workerCount {
 		wg.Go(func() {
-			w := &Worker{
-				Jobs:    store,
-				DataDir: dataDir,
-				Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-			}
+			w := New(store, dataDir, logger)
 			for {
 				worked, err := w.RunOne(ctx)
 				if err != nil {

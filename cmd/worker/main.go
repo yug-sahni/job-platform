@@ -28,11 +28,7 @@ func main() {
 	}
 	defer db.Close()
 
-	w := &worker.Worker{
-		Jobs:    jobs.NewStore(db),
-		DataDir: os.Getenv("DATA_DIR"),
-		Logger:  logger,
-	}
+	w := worker.New(jobs.NewStore(db), os.Getenv("DATA_DIR"), logger)
 
 	logger.Info("worker starting")
 	w.Run(ctx)
