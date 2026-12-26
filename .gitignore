@@ -1,0 +1,9 @@
+# Built programs
+*.exe
+/bin/
+
+# Local secrets and settings
+.env
+
+# Uploaded CSV files
+/data/
