@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Look for common mistakes
+        run: go vet ./...
+
+      - name: Start the whole system
+        run: |
+          docker compose up -d --build
+          curl --fail --retry 15 --retry-delay 1 --retry-all-errors http://localhost:8080/health
+
+      - name: Run tests
+        run: go test -race ./...
+        env:
+          TEST_DATABASE_URL: postgres://jobs:jobs@localhost:15432/jobs?sslmode=disable
+
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs
